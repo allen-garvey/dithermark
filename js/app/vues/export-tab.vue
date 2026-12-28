@@ -239,11 +239,7 @@
 </style>
 
 <script>
-import {
-    APP_NAME,
-    UNSPLASH_DOWNLOAD_URL,
-    UNSPLASH_API_PHOTO_ID_QUERY_KEY,
-} from '../../../constants.js';
+import { APP_NAME } from '../../../constants.js';
 import Canvas from '../canvas.js';
 import { saveImage } from '../fs.js';
 import { getSaveImageFileTypes } from '../models/export-model.js';
@@ -261,6 +257,7 @@ import {
     BATCH_IMAGE_MODE_EXPORT_VIDEO,
 } from '../models/batch-export-modes.js';
 import { getVideoQualityOptions } from '../models/mediabunny.js';
+import { registerUnsplashDownload } from '../unsplash.js';
 import VideoWarningBanner from './widgets/video-warning-banner.vue';
 import BannerMessages from './widgets/banner-messages.vue';
 import Spinner from './widgets/spinner.vue';
@@ -276,8 +273,6 @@ const outputFileOptions = {
 let saveImageCanvas;
 
 let saveFpsTimeout = null;
-
-const isLocalhost = window.location.hostname === 'localhost';
 
 export default {
     props: {
@@ -607,10 +602,10 @@ export default {
 
                                 //follow Unsplash API guidelines for triggering download
                                 //https://medium.com/unsplash/unsplash-api-guidelines-triggering-a-download-c39b24e99e02
-                                if (unsplash && (this.isDev || !isLocalhost)) {
-                                    //arguably should be POST request here, but much easier to just use GET
-                                    fetch(
-                                        `${UNSPLASH_DOWNLOAD_URL}?${UNSPLASH_API_PHOTO_ID_QUERY_KEY}=${unsplash.id}`
+                                if (unsplash) {
+                                    registerUnsplashDownload(
+                                        unsplash.id,
+                                        this.isDev
                                     );
                                 }
                                 resolve();
