@@ -312,10 +312,6 @@ export default {
             type: Function,
             required: true,
         },
-        isDev: {
-            type: Boolean,
-            required: true,
-        },
         isBatchConverting: {
             type: Boolean,
             required: true,
@@ -603,10 +599,7 @@ export default {
                                 //follow Unsplash API guidelines for triggering download
                                 //https://medium.com/unsplash/unsplash-api-guidelines-triggering-a-download-c39b24e99e02
                                 if (unsplash) {
-                                    registerUnsplashDownload(
-                                        unsplash.id,
-                                        this.isDev
-                                    );
+                                    registerUnsplashDownload(unsplash.id);
                                 }
                                 resolve();
                             }

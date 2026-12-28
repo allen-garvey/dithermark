@@ -448,7 +448,6 @@
                         "
                         :onSubmitBatchConvertImages="loadBatchImages"
                         :isMediabunnyReady="!!mediabunny"
-                        :isDev="isDev"
                         :isBatchConverting="isBatchConverting"
                         :videoCodecs="videoCodecs"
                         :getMediabunnyReady="getMediabunnyReady"
@@ -697,12 +696,6 @@ let ditherOutputWebglTexture;
 const tabsThatHaveSeenImageSet = new Set();
 
 export default {
-    props: {
-        isDev: {
-            type: Boolean,
-            required: true,
-        },
-    },
     components: {
         CyclePropertyList,
         HintContainer,
