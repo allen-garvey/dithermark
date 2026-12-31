@@ -90,6 +90,38 @@ function createWebglCanvas(canvas = null) {
     };
 }
 
+// The source texture and drawing buffer must both fit the entire image.
+function resizeWebgl({ canvas, gl, maxTextureSize }, { width, height }) {
+    if (
+        width > maxTextureSize ||
+        height > maxTextureSize ||
+        gl.isContextLost()
+    ) {
+        return false;
+    }
+    canvas.width = width;
+    canvas.height = height;
+    // Browsers can allocate a smaller buffer than the requested canvas size.
+    return gl.drawingBufferWidth === width && gl.drawingBufferHeight === height;
+}
+
+// Context loss can silently discard draws or throw during shader setup,
+// before the browser dispatches webglcontextlost.
+function runWebgl(gl, render) {
+    if (gl.isContextLost()) {
+        return false;
+    }
+    try {
+        render();
+    } catch (error) {
+        if (!gl.isContextLost()) {
+            throw error;
+        }
+        return false;
+    }
+    return !gl.isContextLost();
+}
+
 //make sure to call context.beginPath() after clearing if using paths or rect()
 //or canvas will not clear
 //https://developer.mozilla.org/en-US/docs/Web/API/CanvasRenderingContext2D/clearRect
@@ -276,6 +308,8 @@ export default {
     create: createCanvas,
     clear: clearCanvas,
     createWebgl: createWebglCanvas,
+    resizeWebgl,
+    runWebgl,
     copy: copyCanvas,
     merge: mergeCanvases,
     isBlendModeSupported,

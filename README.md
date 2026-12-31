@@ -14,7 +14,7 @@ Standalone desktop builds can be found [on the releases page.](https://github.co
 
 ## Known Limitations
 
-* During WebGL dithering the image is stored in a single texture. This means that if the size of the image is greater than the browser WebGL context parameter `MAX_TEXTURE_SIZE`, only the lower left corner of the image will be dithered.
+* WebGL dithering requires the image to fit in a single texture and drawing buffer. Larger images use web workers instead. Pixelating or resizing the image can make WebGL filters available again. If the browser loses the WebGL context, Dithermark uses web workers until you reload the page.
 
 ## License
 

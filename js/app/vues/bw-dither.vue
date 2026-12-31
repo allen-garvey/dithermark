@@ -16,6 +16,7 @@
             :isColorPickerLivePreviewEnabled="isColorPickerLivePreviewEnabled"
         />
         <texture-combine
+            v-if="isWebglEnabled"
             ref="textureCombineComponent"
             :loaded-image="loadedImage"
             :request-canvases="requestCanvases"

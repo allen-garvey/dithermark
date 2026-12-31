@@ -99,6 +99,14 @@ export default {
             type: Boolean,
             required: true,
         },
+        webglContextLost: {
+            type: Boolean,
+            required: true,
+        },
+        isWebglCanvasReady: {
+            type: Boolean,
+            required: true,
+        },
         loadedImage: {
             // type: Object, //object or null
             required: true,
@@ -109,36 +117,26 @@ export default {
             showOpenImageErrorMessage: false,
             openImageErrorMessage: null,
             showWebglWarningMessage: false,
-            webglMaxTextureSize: 0,
         };
     },
     computed: {
-        isImageLoaded() {
-            return this.loadedImage != null;
-        },
         webglWarningMessage() {
-            //based on: https://stackoverflow.com/questions/2901102/how-to-print-a-number-with-commas-as-thousands-separators-in-javascript
-            //for integers only
-            function formatInteger(d) {
-                return d.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+            if (!this.loadedImage || !this.isWebglEnabled) {
+                return '';
             }
-            //I have no idea what units MAX_TEXTURE_SIZE is in, and no resource seems to explain this,
-            //but multiplying it by 1024 seems to get the maximum image dimensions webgl will dither
-            const maxTextureDimensions = this.webglMaxTextureSize * 1024;
-            if (
-                this.isImageLoaded &&
-                this.isWebglEnabled &&
-                this.loadedImage.height * this.loadedImage.width >
-                    maxTextureDimensions
-            ) {
-                return `It appears that the image you just opened has larger total dimensions than your max WebGL texture size of ${formatInteger(
-                    maxTextureDimensions
-                )} pixels. It is recommended you either: disable WebGL in settings (this will decrease performance), pixelate the image, or crop or resize the image in the image editor of you choice and reopen it.`;
+            if (this.webglContextLost) {
+                return 'WebGL was interrupted. Dithermark will use web workers until you reload the page. Some filters are unavailable.';
             }
-            return false;
+            if (!this.isWebglCanvasReady) {
+                return 'This image is too large for WebGL. Dithermark will use web workers. Pixelate or resize the image to use WebGL filters.';
+            }
+            return '';
         },
     },
     watch: {
+        webglWarningMessage() {
+            this.showWebglWarningMessage = true;
+        },
         loadedImage() {
             //everytime loadedImageChanges, reset webgl alert
             this.showWebglWarningMessage = true;
