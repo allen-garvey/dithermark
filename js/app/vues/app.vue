@@ -2,7 +2,9 @@
     <div class="app-container" :class="{ [$style.imageLoaded]: isImageLoaded }">
         <alerts
             ref="alertsContainer"
-            :is-webgl-enabled="isWebglEnabled"
+            :is-webgl-enabled="isWebglEnabledSetting"
+            :webgl-context-lost="webglContextLost"
+            :is-webgl-canvas-ready="isWebglCanvasReady"
             :loaded-image="loadedImage"
         />
         <hint-container
@@ -432,7 +434,7 @@
                             v-model:automatically-resize-large-images="
                                 automaticallyResizeLargeImages
                             "
-                            v-model:is-webgl-enabled="isWebglEnabled"
+                            v-model:is-webgl-enabled="isWebglEnabledSetting"
                         />
                     </div>
                     <!-- Export tab -->
@@ -731,7 +733,11 @@ export default {
             Canvas.areCanvasFiltersSupported(originalImageCanvas);
         //check for webgl support
         if (transformCanvasWebGl.gl) {
-            this.isWebglSupported = true;
+            transformCanvasWebGl.canvas.addEventListener(
+                'webglcontextlost',
+                this.onWebglContextLost,
+                { once: true }
+            );
             this.isWebglHighpFloatSupported =
                 transformCanvasWebGl.supportsHighFloatPrecision;
             this.isWebglHighIntPrecisionSupported =
@@ -747,12 +753,6 @@ export default {
             refs.imageCanvasSupercontainer.transformCanvasOutput
         );
 
-        //have to set alertsContainer property here, since it does not exist yet in created hook
-        if (this.isWebglSupported) {
-            this.$refs.alertsContainer.webglMaxTextureSize =
-                transformCanvasWebGl.maxTextureSize;
-        }
-
         //load global settings
         const globalSettings = UserSettings.getGlobalSettings(
             this.areControlsPinned()
@@ -767,8 +767,7 @@ export default {
             globalSettings.isColorPickerLivePreviewEnabled;
         this.automaticallyResizeLargeImages =
             globalSettings.automaticallyResizeLargeImages;
-        this.isWebglEnabled =
-            this.isWebglSupported && globalSettings.isWebglEnabled;
+        this.isWebglEnabledSetting = globalSettings.isWebglEnabled;
 
         //should be last statement of mounted function
         this.finishedInitialization = true;
@@ -809,8 +808,9 @@ export default {
             /**
              * Webgl
              */
-            isWebglSupported: false,
-            isWebglEnabled: false,
+            isWebglEnabledSetting: false,
+            webglContextLost: false,
+            isWebglCanvasReady: true,
             isWebglHighpFloatSupported: false,
             isWebglHighIntPrecisionSupported: false,
             /**
@@ -888,6 +888,16 @@ export default {
         },
         isImageLoaded() {
             return this.loadedImage != null;
+        },
+        isWebglSupported() {
+            return !!transformCanvasWebGl.gl && !this.webglContextLost;
+        },
+        isWebglEnabled() {
+            return (
+                this.isWebglEnabledSetting &&
+                this.isWebglSupported &&
+                this.isWebglCanvasReady
+            );
         },
         imageHeader() {
             if (!this.isImageLoaded) {
@@ -1002,7 +1012,7 @@ export default {
 
             return {
                 editorThemeKey,
-                isWebglEnabled: this.isWebglEnabled,
+                isWebglEnabled: this.isWebglEnabledSetting,
                 isLivePreviewEnabled: this.isLivePreviewEnabled,
                 isColorPickerLivePreviewEnabled:
                     this.isColorPickerLivePreviewEnabledSetting,
@@ -1031,6 +1041,11 @@ export default {
         serializedGlobalSettings(newValue) {
             if (this.finishedInitialization) {
                 UserSettings.saveGlobalSettings(newValue);
+            }
+        },
+        isWebglEnabledSetting() {
+            if (this.isImageLoaded) {
+                this.imageFiltersBeforeDitherChanged();
             }
         },
         pixelateImageZoom(newValue, oldValue) {
@@ -1368,10 +1383,9 @@ export default {
             //can't use reactive property, since it will be updated after this method finishes, so have to set manually
             zoomBar.image = loadedImage;
             zoomBar.zoomFit();
-            this.imageFiltersBeforeDitherChanged(false);
             tabsThatHaveSeenImageSet.clear();
             tabsThatHaveSeenImageSet.add(this.activeDitherComponentId);
-            this.activeDitherSection.imageLoaded(this.imageHeader, true);
+            this.imageFiltersBeforeDitherChanged(true);
             //this is so mobile users will actually be able to see that an image has loaded
             //have to use a nexttick since unsplashAttributionContainer won't be in proper place on initial page load
             if (!this.isBatchConverting && !this.areControlsPinned()) {
@@ -1383,37 +1397,68 @@ export default {
                 });
             }
         },
-        imageFiltersBeforeDitherChanged(notifyDitherSection = true) {
+        onWebglContextLost() {
+            // Cached shaders and textures belong to the lost context.
+            // Use workers until reload without changing the user's preference.
+            this.webglContextLost = true;
+        },
+        retryInterruptedDither() {
+            this.onWebglContextLost();
+            // The workers already have this image. Retry the interrupted dither
+            // even for manual previews, without advancing the batch queue.
+            const currentImageId = imageId;
+            nextTick().then(() => {
+                if (currentImageId === imageId) {
+                    this.activeDitherSection.ditherImageWithSelectedAlgorithm();
+                }
+            });
+        },
+        applyWebglPreFilters() {
+            //reset source texture
+            transformCanvasWebGl.gl.deleteTexture(sourceWebglTexture);
+            sourceWebglTexture = WebGl.createAndLoadTextureFromCanvas(
+                transformCanvasWebGl.gl,
+                sourceCanvas.canvas
+            );
+            if (!this.areCanvasFiltersSupported) {
+                this.applyWebGlCanvasFilters();
+            }
+            let hasImageBeenTransformed = false;
+            hasImageBeenTransformed =
+                this.bilateralFilterValueBeforeChanged() ||
+                hasImageBeenTransformed;
+            hasImageBeenTransformed =
+                this.unsharpMaskFilterValuesChanged() ||
+                hasImageBeenTransformed;
+            hasImageBeenTransformed =
+                this.imageSmoothingBeforeChanged() || hasImageBeenTransformed;
+
+            if (hasImageBeenTransformed) {
+                sourceCanvas.context.drawImage(
+                    transformCanvasWebGl.canvas,
+                    0,
+                    0
+                );
+            }
+        },
+        imageFiltersBeforeDitherChanged(isNewImage = false) {
             //apply filters
             this.imagePixelationChanged();
-            if (this.isWebglEnabled) {
-                //reset source texture
-                transformCanvasWebGl.gl.deleteTexture(sourceWebglTexture);
-                sourceWebglTexture = WebGl.createAndLoadTextureFromCanvas(
-                    transformCanvasWebGl.gl,
-                    sourceCanvas.canvas
+            if (this.isWebglEnabledSetting && this.isWebglSupported) {
+                this.isWebglCanvasReady = Canvas.resizeWebgl(
+                    transformCanvasWebGl,
+                    this.imageHeader
                 );
-                if (!this.areCanvasFiltersSupported) {
-                    this.applyWebGlCanvasFilters();
-                }
-                let hasImageBeenTransformed = false;
-                hasImageBeenTransformed =
-                    this.bilateralFilterValueBeforeChanged() ||
-                    hasImageBeenTransformed;
-                hasImageBeenTransformed =
-                    this.unsharpMaskFilterValuesChanged() ||
-                    hasImageBeenTransformed;
-                hasImageBeenTransformed =
-                    this.imageSmoothingBeforeChanged() ||
-                    hasImageBeenTransformed;
-
-                if (hasImageBeenTransformed) {
-                    sourceCanvas.context.drawImage(
-                        transformCanvasWebGl.canvas,
-                        0,
-                        0
-                    );
-                }
+            }
+            if (
+                this.isWebglEnabled &&
+                !Canvas.runWebgl(
+                    transformCanvasWebGl.gl,
+                    this.applyWebglPreFilters
+                )
+            ) {
+                this.onWebglContextLost();
+                this.imagePixelationChanged();
             }
 
             //load image into the webworkers
@@ -1428,9 +1473,15 @@ export default {
             ditherWorkers.forEach(ditherWorker => {
                 ditherWorker.postMessage(ditherWorkerMessage);
             });
-            if (notifyDitherSection) {
-                this.activeDitherSection.imageLoaded(this.imageHeader);
-            }
+            // Wait for the dither components to receive the new WebGL flag.
+            nextTick().then(() => {
+                if (ditherWorkerMessage.imageId === imageId) {
+                    this.activeDitherSection.imageLoaded(
+                        this.imageHeader,
+                        isNewImage
+                    );
+                }
+            });
         },
         applyWebGlCanvasFilters() {
             const filters = this.imageFiltersRaw;
@@ -1457,7 +1508,6 @@ export default {
             );
         },
         imagePixelationChanged() {
-            const imageHeader = this.imageHeader;
             const scaleAmount = this.pixelateImageZoom / 100;
             const filters = this.areCanvasFiltersSupported
                 ? this.imageFilters
@@ -1475,17 +1525,7 @@ export default {
                 filters
             );
 
-            if (this.isWebglSupported) {
-                transformCanvasWebGl.canvas.width = imageHeader.width;
-                transformCanvasWebGl.canvas.height = imageHeader.height;
-                transformCanvasWebGl.gl.deleteTexture(sourceWebglTexture);
-                sourceWebglTexture = WebGl.createAndLoadTextureFromCanvas(
-                    transformCanvasWebGl.gl,
-                    sourceCanvas.canvas
-                );
-            }
             //we have to unset hue-rotate here, otherwise it will remain set for some reason even though other filters reset
-            //sourceCanvas filter needs to be reset after webgl texture is created, otherwise results of the filter won't be saved in the texture
             if (
                 this.areCanvasFiltersSupported &&
                 transformCanvas.context.filter
@@ -1604,9 +1644,22 @@ export default {
             return true;
         },
         imageFiltersAfterDitherChanged() {
-            if (!this.isWebglSupported) {
-                return;
+            if (!this.isWebglEnabled) {
+                return false;
             }
+            if (
+                !Canvas.runWebgl(
+                    transformCanvasWebGl.gl,
+                    this.applyWebglPostFilters
+                )
+            ) {
+                this.retryInterruptedDither();
+                return false;
+            }
+            this.zoomImage();
+            return true;
+        },
+        applyWebglPostFilters() {
             transformCanvasWebGl.gl.deleteTexture(ditherOutputWebglTexture);
             ditherOutputWebglTexture = WebGl.createAndLoadTextureFromCanvas(
                 transformCanvasWebGl.gl,
@@ -1626,7 +1679,6 @@ export default {
             }
             //reset the outline, since it needs to be merged with transformCanvas
             this.$refs.outlineFilterControls.imageOutlineFilterAction();
-            this.zoomImage();
         },
         onOutlineFilterDisplayRequested(callback) {
             callback(transformCanvas, transformCanvasWebGl);
@@ -1712,19 +1764,33 @@ export default {
                 if (this.isWebglEnabled) {
                     //copy output to ditherOutputCanvas so we don't lose it for post filter dithers
                     Canvas.copy(transformCanvas, ditherOutputCanvas);
-                    this.imageFiltersAfterDitherChanged();
+                    if (!this.imageFiltersAfterDitherChanged()) {
+                        return;
+                    }
+                } else {
+                    this.zoomImage();
                 }
-                this.zoomImage();
                 this.imageProcessingCompleted();
             }
         },
         onCanvasesRequested(componentId, callback) {
             if (componentId === this.activeDitherComponentId) {
-                callback(
-                    transformCanvas,
-                    transformCanvasWebGl,
-                    sourceWebglTexture
-                );
+                try {
+                    callback(
+                        transformCanvas,
+                        transformCanvasWebGl,
+                        sourceWebglTexture
+                    );
+                } catch (error) {
+                    // Losing the context during shader setup can also throw.
+                    if (
+                        !this.isWebglEnabled ||
+                        !transformCanvasWebGl.gl.isContextLost()
+                    ) {
+                        throw error;
+                    }
+                    this.retryInterruptedDither();
+                }
             }
         },
         //used to build callback functions for onRequestDisplayTransformedImage and onCanvasesRequested
